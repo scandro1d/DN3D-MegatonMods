@@ -1,0 +1,323 @@
+﻿diff --git a/source/duke3d/src/config.cpp b/source/duke3d/src/config.cpp
+index c7137a3..07e942c 100644
+--- a/source/duke3d/src/config.cpp
++++ b/source/duke3d/src/config.cpp
+@@ -44,14 +44,68 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ 
+ hashtable_t h_gamefuncs    = { NUMGAMEFUNCTIONS<<1, NULL };
+ 
++// DN3D-MegatonMods: settings are shared between games, and some mods rename game
++// functions (definegamefuncname). Configs are therefore written with the standard Duke
++// names and either name is accepted when reading. The standard names are a copy of
++// gamefunctions[] taken at static initialisation, before any CON renames them.
++static struct StdGameFuncNames
++{
++    char n[NUMGAMEFUNCTIONS][MAXGAMEFUNCLEN];
++    StdGameFuncNames() { Bmemcpy(n, gamefunctions, sizeof(n)); }
++} s_stdGameFuncs;
++
++static char const *CONFIG_FunctionNumToStdName(int32_t func)
++{
++    if ((unsigned)func >= (unsigned)NUMGAMEFUNCTIONS || gamefunctions[func][0] == '\0')
++        return "";
++    return s_stdGameFuncs.n[func];
++}
++
+ int32_t CONFIG_FunctionNameToNum(const char *func)
+ {
+     if (!func || func[0] == '\0')
+         return -1;
+ 
++    for (int i = 0; i < NUMGAMEFUNCTIONS; i++)
++        if (gamefunctions[i][0] != '\0' && s_stdGameFuncs.n[i][0] != '\0' && !Bstrcasecmp(func, s_stdGameFuncs.n[i]))
++            return i;
++
+     return hash_findcase(&h_gamefuncs, func);
+ }
+ 
++// Rewrites every "gamefunc_<name>" in src with the standard name (toStandard) or with this
++// game's own name, so bound commands work whichever game wrote them.
++void CONFIG_TranslateGameFuncs(char *dst, size_t dstsize, char const *src, bool toStandard)
++{
++    size_t o = 0;
++    char const *p = src;
++    while (*p && o + 1 < dstsize)
++    {
++        if (!Bstrncasecmp(p, "gamefunc_", 9))
++        {
++            char const *n = p + 9;
++            size_t len = 0;
++            while (n[len] && n[len] != ';' && n[len] != ' ' && n[len] != '\t' && n[len] != '"')
++                len++;
++            char name[MAXGAMEFUNCLEN];
++            size_t l = min<size_t>(len, MAXGAMEFUNCLEN - 1);
++            Bmemcpy(name, n, l);
++            name[l] = '\0';
++            int32_t const f = CONFIG_FunctionNameToNum(name);
++            char const *out = f >= 0 ? (toStandard ? CONFIG_FunctionNumToStdName(f) : gamefunctions[f]) : nullptr;
++            if (out && out[0] != '\0')
++            {
++                int const w = snprintf(dst + o, dstsize - o, "gamefunc_%s", out);
++                o = (w < 0) ? o : min<size_t>(o + w, dstsize - 1);
++                p = n + len;
++                continue;
++            }
++        }
++        dst[o++] = *p++;
++    }
++    dst[min<size_t>(o, dstsize - 1)] = '\0';
++}
++
+ 
+ static char const * CONFIG_FunctionNumToName(int32_t func)
+ {
+@@ -870,14 +924,16 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
+                     buildvfs_fputstr(fp, "\" \"");
+                 else
+                     buildvfs_fputstr(fp, "\" norepeat \"");
+-                buildvfs_fputstrptr(fp, CONTROL_KeyBinds[i].cmdstr);
++                char cmd[1024];
++                CONFIG_TranslateGameFuncs(cmd, sizeof(cmd), CONTROL_KeyBinds[i].cmdstr, true);
++                buildvfs_fputstrptr(fp, cmd);
+                 buildvfs_fputstr(fp, "\"\n");
+             }
+         }
+ 
+         for (int i=0; i<NUMGAMEFUNCTIONS; ++i)
+         {
+-            char const * name = CONFIG_FunctionNumToName(i);
++            char const * name = CONFIG_FunctionNumToStdName(i);
+             if (name && name[0] != '\0' && (ud.config.KeyboardKeys[i][0] == 0xff || !ud.config.KeyboardKeys[i][0]))
+             {
+                 buildvfs_fputstr(fp, "unbound ");
+@@ -971,12 +1027,12 @@ void CONFIG_WriteSetup(uint32_t flags)
+         for (int i=0; i<MAXMOUSEBUTTONS; i++)
+         {
+             Bsprintf(buf, "MouseButton%d", i);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.MouseFunctions[i][0]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.MouseFunctions[i][0]));
+ 
+             if (i >= (MAXMOUSEBUTTONS-2)) continue;
+ 
+             Bsprintf(buf, "MouseButtonClicked%d", i);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.MouseFunctions[i][1]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.MouseFunctions[i][1]));
+         }
+     }
+ 
+@@ -985,10 +1041,10 @@ void CONFIG_WriteSetup(uint32_t flags)
+         for (int dummy=0; dummy<MAXJOYBUTTONSANDHATS; dummy++)
+         {
+             Bsprintf(buf, "ControllerButton%d", dummy);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.JoystickFunctions[dummy][0]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.JoystickFunctions[dummy][0]));
+ 
+             Bsprintf(buf, "ControllerButtonClicked%d", dummy);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.JoystickFunctions[dummy][1]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.JoystickFunctions[dummy][1]));
+         }
+         for (int dummy=0; dummy<MAXJOYAXES; dummy++)
+         {
+@@ -996,10 +1052,10 @@ void CONFIG_WriteSetup(uint32_t flags)
+             SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_AnalogNumToName(ud.config.JoystickAnalogueAxes[dummy]));
+ 
+             Bsprintf(buf, "ControllerDigitalAxes%d_0", dummy);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.JoystickDigitalFunctions[dummy][0]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.JoystickDigitalFunctions[dummy][0]));
+ 
+             Bsprintf(buf, "ControllerDigitalAxes%d_1", dummy);
+-            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToName(ud.config.JoystickDigitalFunctions[dummy][1]));
++            SCRIPT_PutString(ud.config.scripthandle, "Controls", buf, CONFIG_FunctionNumToStdName(ud.config.JoystickDigitalFunctions[dummy][1]));
+ 
+             Bsprintf(buf, "ControllerAnalogSensitivity%d", dummy);
+             SCRIPT_PutDouble(ud.config.scripthandle, "Controls", buf, ud.config.JoystickAnalogueSensitivity[dummy], FALSE);
+diff --git a/source/duke3d/src/config.h b/source/duke3d/src/config.h
+index 110347c..10f02b8 100644
+--- a/source/duke3d/src/config.h
++++ b/source/duke3d/src/config.h
+@@ -40,6 +40,7 @@ int32_t CONFIG_GetMapBestTime(char const *mapname, uint8_t const *mapmd4);
+ int     CONFIG_SetMapBestTime(uint8_t const *mapmd4, int32_t tm);
+ 
+ int32_t CONFIG_FunctionNameToNum(const char *func);
++void CONFIG_TranslateGameFuncs(char *dst, size_t dstsize, char const *src, bool toStandard);
+ 
+ int32_t     CONFIG_AnalogNameToNum(const char *func);
+ 
+diff --git a/source/duke3d/src/menus.cpp b/source/duke3d/src/menus.cpp
+index d265b96..e853224 100644
+--- a/source/duke3d/src/menus.cpp
++++ b/source/duke3d/src/menus.cpp
+@@ -372,8 +372,74 @@ MAKE_MENU_TOP_ENTRYLINK( "Quit", MEF_MainMenu, MAIN_QUIT, MENU_QUIT );
+ MAKE_MENU_TOP_ENTRYLINK( "Quit Game", MEF_MainMenu, MAIN_QUITGAME, MENU_QUIT );
+ #endif
+ 
++// DN3D-MegatonMods: "Mods" entry on the title menu. The launcher passes a list of
++// games in MEGATON_MENU (one title per line), the index of the running one in
++// MEGATON_CURRENT, and a file to write the chosen index to in MEGATON_RESULT.
++// Picking another game writes its index and quits; the launcher restarts into it.
++MAKE_MENU_TOP_ENTRYLINK( "Mods", MEF_MainMenu, MAIN_MEGATON, MENU_MEGATON );
++
++#define MAXMEGATON 16
++static char g_megatonNames[MAXMEGATON][33];
++static int32_t g_megatonCount;
++static int32_t g_megatonCurrent = -1;
++static MenuLink_t MEO_MEGATON = { MENU_NULL, MA_None, };
++static MenuEntry_t ME_MEGATON_TEMPLATE = MAKE_MENUENTRY( NULL, &MF_Redfont, &MEF_CenterMenu, &MEO_MEGATON, Link );
++static MenuEntry_t ME_MEGATON[MAXMEGATON];
++static MenuEntry_t *MEL_MEGATON[MAXMEGATON];
++
++static void Megaton_Load(void)
++{
++    g_megatonCount = 0;
++    char const *listFile = getenv("MEGATON_MENU");
++    if (!listFile || !listFile[0])
++        return;
++    FILE *fp = fopen(listFile, "r");
++    if (!fp)
++        return;
++    char line[256];
++    while (g_megatonCount < MAXMEGATON && fgets(line, sizeof(line), fp))
++    {
++        size_t len = strlen(line);
++        while (len && (line[len-1] == '\n' || line[len-1] == '\r' || line[len-1] == ' '))
++            line[--len] = 0;
++        if (!len)
++            continue;
++        Bstrncpyz(g_megatonNames[g_megatonCount], line, sizeof(g_megatonNames[0]));
++        g_megatonCount++;
++    }
++    fclose(fp);
++    char const *cur = getenv("MEGATON_CURRENT");
++    g_megatonCurrent = cur ? Batoi(cur) : -1;
++}
++
++static void Megaton_Select(int32_t index)
++{
++    if ((unsigned)index >= (unsigned)g_megatonCount)
++        return;
++    if (index == g_megatonCurrent)
++    {
++        Menu_Change(MENU_MAIN);
++        return;
++    }
++    char const *resultFile = getenv("MEGATON_RESULT");
++    if (!resultFile || !resultFile[0])
++        return;
++    FILE *fp = fopen(resultFile, "w");
++    if (!fp)
++        return;
++    fprintf(fp, "%d\n", index);
++    fclose(fp);
++#ifdef _WIN32
++    // Let the launcher hand the foreground to the next engine instance, otherwise
++    // Windows keeps the new fullscreen window behind the taskbar and other windows.
++    AllowSetForegroundWindow((DWORD)-1 /* ASFW_ANY */);
++#endif
++    G_GameQuit();
++}
++
+ static MenuEntry_t *MEL_MAIN[] = {
+     &ME_MAIN_NEWGAME,
++    &ME_MAIN_MEGATON,
+     &ME_MAIN_LOADGAME,
+     &ME_MAIN_OPTIONS,
+     &ME_MAIN_HELP,
+@@ -1513,6 +1579,8 @@ static MenuEntry_t *MEL_NETJOIN[] = {
+ static MenuMenu_t M_MAIN = MAKE_MENUMENU( NoTitle, &MMF_Top_Main, MEL_MAIN );
+ static MenuMenu_t M_MAIN_INGAME = MAKE_MENUMENU( NoTitle, &MMF_Top_Main, MEL_MAIN_INGAME );
+ static MenuMenu_t M_EPISODE = MAKE_MENUMENU( "Select An Episode", &MMF_Top_Episode, MEL_EPISODE );
++static MenuMenuFormat_t MMF_Top_Megaton = { {  MENU_MARGIN_CENTER<<16, 48<<16, }, -(190<<16) };
++static MenuMenu_t M_MEGATON = MAKE_MENUMENU_CUSTOMSIZE( "Select A Game", &MMF_Top_Megaton, MEL_MEGATON );
+ static MenuMenu_t M_SKILL = MAKE_MENUMENU( "Select Skill", &MMF_Top_Skill, MEL_SKILL );
+ static MenuMenu_t M_NEWGAMECUSTOM = MAKE_MENUMENU( s_NewGame, &MMF_Top_NewGameCustom, MEL_NEWGAMECUSTOM );
+ static MenuMenu_t M_NEWGAMECUSTOMSUB = MAKE_MENUMENU( s_NewGame, &MMF_Top_NewGameCustomSub, MEL_NEWGAMECUSTOMSUB );
+@@ -1704,6 +1772,7 @@ static Menu_t Menus[] = {
+     { &M_NETOPTIONS, MENU_NETOPTIONS, MENU_NETWORK, MA_Return, Menu },
+     { &M_USERMAP, MENU_NETUSERMAP, MENU_NETOPTIONS, MA_Return, FileSelect },
+     { &M_NETJOIN, MENU_NETJOIN, MENU_NETWORK, MA_Return, Menu },
++    { &M_MEGATON, MENU_MEGATON, MENU_MAIN, MA_Return, Menu },
+ };
+ 
+ static CONSTEXPR const uint16_t numMenus = ARRAY_SIZE(Menus);
+@@ -2118,6 +2187,20 @@ void Menu_Init(void)
+         MEO_EPISODE.linkID = MENU_NULL;
+     M_EPISODE.currentEntry = ud.default_volume;
+ 
++    // DN3D-MegatonMods: game list for the "Mods" menu
++    Megaton_Load();
++    for (i = 0; i < g_megatonCount; ++i)
++    {
++        ME_MEGATON[i] = ME_MEGATON_TEMPLATE;
++        ME_MEGATON[i].name = g_megatonNames[i];
++        if (i == g_megatonCurrent)
++            ME_MEGATON[i].flags |= MEF_LookDisabled;
++        MEL_MEGATON[i] = &ME_MEGATON[i];
++    }
++    M_MEGATON.numEntries = g_megatonCount;
++    M_MEGATON.currentEntry = 0;
++    MMF_Top_Megaton.pos.y = (58 + (3 - (g_megatonCount - 1)) * 6) << 16;
++
+     // prepare new game custom :O
+     if (g_MenuGameplayEntries[0].isValid())
+     {
+@@ -2392,6 +2475,7 @@ void Menu_Init(void)
+         M_CREDITS.title = M_CREDITS2.title = M_CREDITS3.title = s_Credits;
+     }
+ 
++    MenuEntry_HideOnCondition(&ME_MAIN_MEGATON, g_megatonCount < 2);
+     MenuEntry_HideOnCondition(&ME_MAIN_HELP, G_GetLogoFlags() & LOGO_NOHELP);
+ #ifndef EDUKE32_RETAIL_MENU
+     MenuEntry_HideOnCondition(&ME_MAIN_CREDITS, G_GetLogoFlags() & LOGO_NOCREDITS);
+@@ -3886,6 +3970,10 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
+         }
+         break;
+ 
++    case MENU_MEGATON:
++        Megaton_Select(M_MEGATON.currentEntry);
++        break;
++
+     case MENU_NEWGAMECUSTOM:
+         ud.returnvar[0] = -1;
+         VM_OnEventWithReturn(EVENT_NEWGAMECUSTOM, -1, myconnectindex, M_NEWGAMECUSTOM.currentEntry);
+diff --git a/source/duke3d/src/menus.h b/source/duke3d/src/menus.h
+index 7f2e607..3e7a77a 100644
+--- a/source/duke3d/src/menus.h
++++ b/source/duke3d/src/menus.h
+@@ -123,6 +123,7 @@ enum MenuIndex_t {
+     MENU_NETOPTIONS     = 20011,
+     MENU_NETUSERMAP     = 20012,
+     MENU_NETJOIN        = 20020,
++    MENU_MEGATON        = 20100, // DN3D-MegatonMods: mod selection
+ };
+ 
+ 
+diff --git a/source/duke3d/src/osdcmds.cpp b/source/duke3d/src/osdcmds.cpp
+index 9960373..73fe5d1 100644
+--- a/source/duke3d/src/osdcmds.cpp
++++ b/source/duke3d/src/osdcmds.cpp
+@@ -944,6 +944,12 @@ static int osdcmd_bind(osdcmdptr_t parm)
+             Bstrcat(tempbuf,parm->parms[j++]);
+         }
+ 
++        {
++            // DN3D-MegatonMods: shared settings use standard function names; bind this game's.
++            char cmd[1024];
++            CONFIG_TranslateGameFuncs(cmd, sizeof(cmd), tempbuf, false);
++            Bstrcpy(tempbuf, cmd);
++        }
+         CONTROL_BindMouse(i, tempbuf, repeat, ConsoleButtons[i]);
+ 
+         if (!OSD_ParsingScript())
+@@ -977,6 +983,12 @@ static int osdcmd_bind(osdcmdptr_t parm)
+         Bstrcat(tempbuf,parm->parms[j++]);
+     }
+ 
++    {
++        // DN3D-MegatonMods: shared settings use standard function names; bind this game's.
++        char cmd[1024];
++        CONFIG_TranslateGameFuncs(cmd, sizeof(cmd), tempbuf, false);
++        Bstrcpy(tempbuf, cmd);
++    }
+     CONTROL_BindKey(sctokeylut[i].sc, tempbuf, repeat, sctokeylut[i].key);
+ 
+     char *cp = tempbuf;

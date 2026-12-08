@@ -1,0 +1,34 @@
+# Build outputs
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+Launcher/obj/
+Launcher/dist/
+eduke32-src/platform/Windows/x64/
+eduke32-src/platform/Windows/Build/
+eduke32-src/platform/Windows/obj/
+
+# Game data (never commit): base game and mods
+*.grp
+*.GRP
+*.rts
+*.RTS
+DN3D-Atomic/
+alienarmageddon/
+dukeforces/
+dukeitoutindc/
+lifesabeach/
+nuclearwinter/
+
+# Working exports
+SplashRAW/
+Splash/
+Splash Screens/
+Other Screens/
+Logo/
+
+# EDuke32 ships these
+!eduke32-src/package/debug/**/*.dll
